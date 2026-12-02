@@ -1,0 +1,62 @@
+#
+# The jukebox hub (gabeduke/jukebox) runs on mintmach outside the cluster, a
+# plain Python HTTP server on :8088. A selectorless Service plus a manual
+# Endpoints object lets Traefik route to it like any in-cluster backend.
+#
+# The hub's API has NO authentication of its own (it plays music on the
+# Sonos speakers and edits room and playlist settings), so this Ingress must
+# always carry the forward-auth middleware. The kiosk and the Sonos speakers
+# keep talking to mintmach directly on the LAN; this name is for phones.
+#
+apiVersion: v1
+kind: Service
+metadata:
+  name: jukebox
+  namespace: jukebox
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8088
+
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: jukebox
+  namespace: jukebox
+subsets:
+  - addresses:
+      - ip: 192.168.1.151
+    ports:
+      - name: http
+        port: 8088
+
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: jukebox
+  namespace: jukebox
+  annotations:
+    kubernetes.io/ingress.class: traefik
+    ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: letsencrypt-aws-prod
+    traefik.ingress.kubernetes.io/router.middlewares: kube-system-https-redirect@kubernetescrd,kube-system-traefik-forward-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - jukebox.leetserve.com
+      secretName: jukebox-tls
+  rules:
+    - host: jukebox.leetserve.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: jukebox
+                port:
+                  number: 80
