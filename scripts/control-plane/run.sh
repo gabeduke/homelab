@@ -14,7 +14,6 @@
 set -euo pipefail
 
 EXTRA_SAN="${1:-$(hostname)}"
-IP="$(hostname --all-ip-addresses | awk '{print $1}')"
 
 # A re-run must never silently change the k3s version. On an existing node we
 # pin to whatever is already installed; upgrades are system-upgrade-controller's
@@ -34,14 +33,12 @@ echo "==> pinning k3s to ${INSTALL_K3S_VERSION}"
 sudo mkdir -p /etc/rancher/k3s
 sudo tee /etc/rancher/k3s/config.yaml >/dev/null <<EOF
 # Managed by scripts/control-plane/run.sh. Static configuration only -- the
-# public IP is a separate drop-in that ip.sh rewrites.
+# public and LAN IPs are separate drop-ins that ip.sh and lan-ip.sh rewrite.
 write-kubeconfig-mode: "0644"
 node-taint:
   - "node-role.kubernetes.io/control-plane=true:NoSchedule"
-advertise-address: "${IP}"
 tls-san:
   - "${EXTRA_SAN}"
-  - "${IP}"
 # k3s ships local-path as a StorageClass annotated is-default-class=true from a
 # bundled manifest, and Longhorn marks its class default too -- two defaults,
 # chosen between arbitrarily for any PVC omitting storageClassName. A kubectl
@@ -72,4 +69,14 @@ node-external-ip: "${EXTERNAL_IP}"
 EOF
 fi
 
-curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server" sh -
+# The LAN address is looked up on every start; see lan-ip.sh.
+sudo install -m 0755 "$(dirname "$0")/lan-ip.sh" /usr/local/sbin/k3s-lan-ip
+sudo mkdir -p /etc/systemd/system/k3s.service.d
+sudo tee /etc/systemd/system/k3s.service.d/10-lan-ip.conf >/dev/null <<EOF
+[Service]
+ExecStartPre=-/usr/local/sbin/k3s-lan-ip
+EOF
+
+# Force the restart: the installer skips it when the binary and unit are
+# unchanged, and it doesn't look at config.yaml or drop-ins.
+curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server" INSTALL_K3S_FORCE_RESTART=true sh -

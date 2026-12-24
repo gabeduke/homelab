@@ -1,5 +1,9 @@
 USER=gabeduke
-CONTROL_PLANE_NODE=$(USER)@alphapi
+# Nodes and kubeconfig reach the control plane by this name, never by address:
+# LAN addresses are DHCP leases and change. It must resolve on every node and be
+# in the API certificate (EXTRA_SANS).
+CONTROL_HOST=alphapi
+CONTROL_PLANE_NODE=$(USER)@$(CONTROL_HOST)
 
 # Workers currently in the cluster. `mothership` and `bigpi` were removed and
 # are deliberately absent. Add a host back HERE and nowhere else -- every target
@@ -8,10 +12,9 @@ WORKER_HOSTS = betapi charliepi
 WORKERS      = $(addprefix $(USER)@,$(WORKER_HOSTS))
 ALL_NODES    = $(CONTROL_PLANE_NODE) $(WORKERS)
 
-EXTRA_SANS=alphapi
+EXTRA_SANS=$(CONTROL_HOST)
 
 TOKEN = $(shell ssh $(CONTROL_PLANE_NODE) sudo cat /var/lib/rancher/k3s/server/node-token)
-CONTROL_IP = $(shell ssh $(CONTROL_PLANE_NODE) hostname --all-ip-addresses | awk '{print $$1}')
 EXTERNAL_IP = $(shell ssh $(CONTROL_PLANE_NODE) dig +short +tries=3 +time=5 myip.opendns.com @resolver1.opendns.com 2>/dev/null | tail -1)
 
 # Do NOT define a KUBECONFIG variable here. If KUBECONFIG is set in the
@@ -22,7 +25,7 @@ EXTERNAL_IP = $(shell ssh $(CONTROL_PLANE_NODE) dig +short +tries=3 +time=5 myip
 ARGOCD_PASSWORD = $(shell kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath="{.data.password}" | base64 -d)
 
 dummy:
-	@echo $(CONTROL_IP)
+	@echo $(CONTROL_HOST)
 
 namespaces:
 	kubectl create namespace argocd || true
@@ -131,7 +134,7 @@ install-control-plane:
 install-agent:
 	@for n in $(WORKERS); do \
 		echo "==> installing k3s agent on $$n"; \
-		ssh $$n bash run.sh '$(TOKEN)' '$(CONTROL_IP)' '$(EXTERNAL_IP)' || exit $$?; \
+		ssh $$n bash run.sh '$(TOKEN)' '$(CONTROL_HOST)' '$(EXTERNAL_IP)' || exit $$?; \
 	done
 
 .PHONY: apply-cluster
@@ -141,9 +144,8 @@ apply-cluster: sync setup install-control-plane install-agent
 get-kubeconfig:
 	@scp $(CONTROL_PLANE_NODE):/etc/rancher/k3s/k3s.yaml .k3s.yaml
 	@chmod 600 .k3s.yaml
-	@ip='$(CONTROL_IP)'; \
-		sed -i.bak "s|https://127.0.0.1:6443|https://$$ip:6443|" .k3s.yaml && rm -f .k3s.yaml.bak; \
-		echo "==> .k3s.yaml points at $$ip:6443"
+	@sed -i.bak "s|https://127.0.0.1:6443|https://$(CONTROL_HOST):6443|" .k3s.yaml && rm -f .k3s.yaml.bak
+	@echo "==> .k3s.yaml points at $(CONTROL_HOST):6443"
 
 .PHONY: merge-kubeconfig
 merge-kubeconfig: get-kubeconfig
@@ -153,7 +155,8 @@ merge-kubeconfig: get-kubeconfig
 
 .PHONY: sync
 sync:
-	scp scripts/control-plane/run.sh scripts/control-plane/ip.sh scripts/setup.sh \
+	scp scripts/control-plane/run.sh scripts/control-plane/ip.sh \
+		scripts/control-plane/lan-ip.sh scripts/setup.sh \
 		scripts/load-nfs-modules.sh $(CONTROL_PLANE_NODE):/home/$(USER)/
 	@for n in $(WORKERS); do \
 		echo "==> syncing scripts to $$n"; \

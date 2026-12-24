@@ -3,7 +3,7 @@
 set -euo pipefail
 
 TOKEN="${1:?node token required}"
-ADVERTISE_IP="${2:?control-plane IP required}"
+CONTROL_HOST="${2:?control-plane hostname required}"
 EXTERNAL_IP="${3:?external IP required}"
 
 # Same rule as the control plane: a re-run must never silently change the k3s
@@ -16,7 +16,12 @@ fi
 export INSTALL_K3S_VERSION
 echo "==> pinning k3s to ${INSTALL_K3S_VERSION}"
 
-export K3S_URL="https://${ADVERTISE_IP}:6443"
+# By name, so a new DHCP lease on the control plane doesn't strand this agent.
+if ! getent ahostsv4 "${CONTROL_HOST}" >/dev/null; then
+    echo "${CONTROL_HOST} doesn't resolve on $(hostname); not touching k3s" >&2
+    exit 1
+fi
+export K3S_URL="https://${CONTROL_HOST}:6443"
 
 # The public IP goes in the drop-in that ip.sh (hourly cron, `make setup-cron`)
 # keeps current -- NOT on the command line, which would override the drop-in and

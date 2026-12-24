@@ -44,6 +44,15 @@ reconcile_svclb() {
 }
 trap reconcile_svclb EXIT
 
+# If the LAN lease changed while k3s was running, restart it; lan-ip.sh rewrites
+# the drop-in on the way up.
+LAN_DROPIN="/etc/rancher/k3s/config.yaml.d/20-lan-ip.yaml"
+LAN_IPV4="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)"
+if [ -n "${LAN_IPV4}" ] && [ -f "${LAN_DROPIN}" ] && ! grep -qF "\"${LAN_IPV4}\"" "${LAN_DROPIN}"; then
+    echo "$(date): LAN IP changed to ${LAN_IPV4}; restarting k3s"
+    sudo systemctl restart k3s
+fi
+
 # dig prints its retries on stdout before the answer: a slow resolver gives
 # ";; communications error to ...#53: timed out" lines and then the address.
 # Keep the last line only.
